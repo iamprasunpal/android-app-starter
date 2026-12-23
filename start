@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+cd "$(dirname "$0")"
+here=$OLDPWD
+. scripts/tools.sh
+
+usage() {
+  cat <<'TEXT'
+Make it your app, build it and open it:
+
+  ./start "My Shop" com.mycompany.shop
+
+You can add:
+
+  --color "#e11d48"     Your main colour
+  --icon logo.png       Your logo, as a square PNG or JPG. Without one, the icon is the first letter
+  --api https://...     Where the app gets its data
+  --no-open             Only build it
+
+Later, run ./start on its own to build and open the app again.
+TEXT
+}
+
+name="" id="" open=yes
+options=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) usage && exit ;;
+    --no-open) open=no ;;
+    --color | --icon | --api)
+      [ $# -ge 2 ] || fail "$1 needs a value after it."
+      value=$2
+      # The path is meant from the folder where the command was typed.
+      if [ "$1" = --icon ]; then case $value in /*) ;; *) value="$here/$value" ;; esac; fi
+      options+=("$1=$value")
+      shift
+      ;;
+    -*) usage && fail "There is no option $1." ;;
+    *) if [ -z "$name" ]; then name=$1; elif [ -z "$id" ]; then id=$1; else fail "Put quotes around the name, like \"My Shop\"."; fi ;;
+  esac
+  shift
+done
+if [ -n "$name" ] && [ -z "$id" ]; then usage && fail "The package ID is missing."; fi
+if [ -z "$name" ] && [ ${#options[@]} -gt 0 ]; then usage && fail "Give the name and package ID too."; fi
+
+step "Checking your tools"
+find_java
+find_sdk
+say "Java and the Android SDK are ready."
+
+if [ -n "$name" ]; then
+  step "Making it \"$name\""
+  gradle setup "--name=$name" "--id=$id" ${options[@]+"${options[@]}"}
+  say "The name, package ID, colour and icon are set."
+fi
+
+step "Building the test version (the first time takes a few minutes)"
+gradle assembleDevDebug
+apk=app/build/outputs/apk/dev/debug/app-dev-debug.apk
+say "Built: $apk"
+[ $open = yes ] || exit 0
+
+adb=$ANDROID_HOME/platform-tools/adb
+emulator=$ANDROID_HOME/emulator/emulator
+
+phone() { "$adb" devices | awk 'NR > 1 && $2 == "device" { print $1; exit }'; }
+
+no_phone() {
+  say "The app is built, but there is no phone or emulator to open it on. Do one of these, then run ./start again:
+  - Connect a phone with USB debugging turned on
+  - Make an emulator in Android Studio, under Device Manager"
+  exit 0
+}
+
+# Uses an emulator you already have. Otherwise it makes one, if Android Studio has downloaded a system for it.
+start_emulator() {
+  local avd image cpu tries
+  [ -x "$emulator" ] || no_phone
+  avd=$("$emulator" -list-avds 2>/dev/null | grep -E '^[A-Za-z0-9._-]+$' | head -n 1 || true)
+  if [ -z "$avd" ]; then
+    case $(uname -m) in arm64 | aarch64) cpu=arm64-v8a ;; *) cpu=x86_64 ;; esac
+    image=$(cd "$ANDROID_HOME" && ls -d system-images/*/*/$cpu 2>/dev/null | sort -V | tail -n 1 || true)
+    [ -n "$image" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" ] || no_phone
+    say "Making an emulator called \"starter\"."
+    avd=starter
+    echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" --silent create avd \
+      --name $avd --package "$(echo "$image" | tr / ';')" --device pixel_7 >/dev/null
+  fi
+  say "Starting the emulator \"$avd\". This can take a minute."
+  nohup "$emulator" -avd "$avd" >/dev/null 2>&1 &
+  tries=0
+  until serial=$(phone) && [ -n "$serial" ] && [ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+    tries=$((tries + 1))
+    [ $tries -lt 90 ] || fail "The emulator did not start in 3 minutes. Start it from Android Studio, then run ./start again."
+    sleep 2
+  done
+}
+
+step "Opening the app"
+[ -x "$adb" ] || no_phone
+"$adb" start-server >/dev/null 2>&1
+if "$adb" devices | grep -q unauthorized; then
+  fail "Unlock your phone and allow USB debugging, then run ./start again."
+fi
+serial=$(phone)
+[ -n "$serial" ] || start_emulator
+id=$(setting id)
+if ! installed=$("$adb" -s "$serial" install -r "$apk" 2>&1); then
+  case $installed in
+    *INSTALL_FAILED_UPDATE_INCOMPATIBLE*) fail "$(setting name) Dev is already on $serial, but it was built on another computer or with another key.
+Remove it from the phone, then run ./start again. This also removes the data saved in it." ;;
+    *) fail "The app could not be installed on $serial:
+$installed" ;;
+  esac
+fi
+opened=$("$adb" -s "$serial" shell am start -W -n "$id.dev/$id.MainActivity" 2>&1)
+case $opened in *Error*) fail "$opened" ;; esac
+say "$(setting name) is open on $serial."

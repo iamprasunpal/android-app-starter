@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's name comes from app.properties. -->
+<resources>
+    <string name="search">Search places</string>
+    <string name="clear_search">Clear search</string>
+    <string name="back">Back</string>
+    <string name="try_again">Try again</string>
+    <string name="cannot_connect">Can\'t connect. Check your internet and try again.</string>
+    <string name="showing_saved">Can\'t connect. Showing the saved list.</string>
+    <string name="nothing_found">Nothing found for “%1$s”</string>
+    <string name="nothing_here">There\'s nothing here yet.</string>
+</resources>

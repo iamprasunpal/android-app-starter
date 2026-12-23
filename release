@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+cd "$(dirname "$0")"
+. scripts/tools.sh
+
+usage() {
+  cat <<'TEXT'
+Make the files for the Play Store:
+
+  ./release            The next version, such as 1.0.1 after 1.0.0
+  ./release 2.0.0      The version you choose
+TEXT
+}
+
+version=()
+case ${1:-} in
+  -h | --help) usage && exit ;;
+  -*) usage && fail "There is no option $1." ;;
+  ?*) version=("--to=$1") ;;
+esac
+
+id=$(setting id)
+case $id in
+  com.example.*) fail "The Play Store refuses package IDs that start with com.example.
+Choose your own first, such as: ./start \"$(setting name)\" com.mycompany.app" ;;
+esac
+
+case $(setting api.live) in
+  https://*) ;;
+  *) fail "The live version needs a server address that starts with https://.
+Change api.live in app.properties. Now it is: $(setting api.live)" ;;
+esac
+
+step "Checking your tools"
+find_java
+find_sdk
+say "Java and the Android SDK are ready."
+
+if [ ! -f signing/signing.properties ]; then
+  step "Making your signing key"
+  (
+    umask 077
+    mkdir -p signing
+    [ ! -e signing/upload.p12 ] || fail "signing/upload.p12 exists, but signing.properties is missing. Restore it from your backup."
+    password=$(od -An -N 24 -tx1 /dev/urandom | tr -d ' \n')
+    # Passed through the environment, so other programs cannot see it.
+    PASSWORD=$password "$JAVA_HOME/bin/keytool" -genkeypair -keystore signing/upload.p12 -storetype PKCS12 \
+      -alias upload -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=$id" -storepass:env PASSWORD >/dev/null 2>&1
+    printf 'file=upload.p12\nalias=upload\npassword=%s\n' "$password" >signing/signing.properties
+  ) || exit 1
+  say "Saved in the signing folder. Git ignores it, so copy the folder somewhere safe:
+you need it for every update."
+fi
+
+# If anything goes wrong, the version goes back to what it was.
+before=$(mktemp)
+cp app.properties "$before"
+trap 'code=$?; [ $code = 0 ] || cp "$before" app.properties; rm -f "$before"' EXIT
+
+gradle nextVersion ${version[@]+"${version[@]}"}
+number="$(setting version)-$(setting build)"
+
+step "Testing and building version $(setting version), build $(setting build)"
+gradle testLiveDebugUnitTest lintLiveRelease bundleLiveRelease assembleLiveRelease
+
+file=$(setting name | LC_ALL=C tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')
+file=builds/${file:-${id##*.}}-$number
+mkdir -p builds
+cp app/build/outputs/bundle/liveRelease/app-live-release.aab "$file.aab"
+cp app/build/outputs/apk/live/release/app-live-release.apk "$file.apk"
+
+apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+"$apksigner" verify "$file.apk" || fail "The signature on $file.apk is wrong."
+
+step "Ready"
+say "For the Play Store:      $file.aab
+To try on your phone:    $file.apk"

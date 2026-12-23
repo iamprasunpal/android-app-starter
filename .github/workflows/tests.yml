@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Test the setup code
+        run: ./gradlew -p buildSrc test
+      - name: Test the app
+        run: ./gradlew testDevDebugUnitTest lintDevDebug
+
+  commands:
+    # These checks expect the starter as it is, so they do not run in your own app.
+    if: github.repository == 'iamprasunpal/android-app-starter'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mistakes, names, release]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Run ./start and ./release in fresh copies
+        run: tests/commands.sh ${{ matrix.part }}

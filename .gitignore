@@ -1,0 +1,11 @@
+.DS_Store
+.gradle/
+.idea/
+.kotlin/
+*.iml
+build/
+local.properties
+
+# Your signing key must never be on GitHub.
+/signing/
+/builds/
